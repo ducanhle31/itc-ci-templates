@@ -1,0 +1,294 @@
+name: ITC Static CI Gate
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "Chế độ chạy Lớp A & quy tắc mới: warn (cảnh báo 1-2 ngày đầu) hoặc enforce (chặn cứng)"
+        required: false
+        type: string
+        default: "enforce"
+      max_file_size_mb:
+        description: "Ngưỡng dung lượng tối đa cho tệp mới/sửa (MB)"
+        required: false
+        type: number
+        default: 5
+      nextjs_app_dirs:
+        description: "Danh sách thư mục app Next.js cách nhau bởi dấu phẩy (để trống nếu là repo đơn)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  # =========================================================================
+  # JOB 0: NHẬN DIỆN DIFF PR & CÔNG NGHỆ (AUTO-DETECT)
+  # =========================================================================
+  detect-stack:
+    name: Detect Stack & Diff
+    runs-on: ubuntu-latest
+    outputs:
+      has_odoo: ${{ steps.detect.outputs.has_odoo }}
+      has_nextjs: ${{ steps.detect.outputs.has_nextjs }}
+      has_config: ${{ steps.detect.outputs.has_config }}
+      changed_files_b64: ${{ steps.detect.outputs.changed_files_b64 }}
+    steps:
+      - name: Checkout project repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Checkout itc-ci-templates tools
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/itc-ci-templates
+          ref: v1
+          path: .itc-ci-tools
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Detect changed files & tech stack
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: python .itc-ci-tools/scripts/detect_stack.py
+
+  # =========================================================================
+  # JOB 1: LỚP A — LÕI CHUNG (BẮT BUỘC 100% MỌI KHO MÃ NGUỒN)
+  # =========================================================================
+  layer-a-core:
+    name: "Layer A: Core Security & Git Rules"
+    needs: [detect-stack]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout project repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Checkout itc-ci-templates tools
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/itc-ci-templates
+          ref: v1
+          path: .itc-ci-tools
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # A1: Quét bí mật (KEY-01) — Chặn cứng, CẤM ngoại lệ
+      - name: "A1: Secret Scan (Gitleaks — KEY-01)"
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .itc-ci-tools/configs/.gitleaks.toml
+
+      # A2: Chặn tệp nhạy cảm, tệp rác & vượt dung lượng
+      - name: "A2: Forbidden Files & Size Check"
+        env:
+          CI_MODE: ${{ inputs.mode }}
+          MAX_FILE_SIZE_MB: ${{ inputs.max_file_size_mb }}
+          CHANGED_FILES_B64: ${{ needs.detect-stack.outputs.changed_files_b64 }}
+        run: python .itc-ci-tools/scripts/check_forbidden_files.py --config .itc-ci-tools/configs/forbidden-files.json
+
+      # A3: Kiểm tra tên nhánh PR (Mốc 2 & 3)
+      - name: "A3: Branch Naming Check"
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          CI_MODE: ${{ inputs.mode }}
+        run: |
+          if [[ ! "$HEAD_REF" =~ ^(feature|bugfix|hotfix|project)/[a-zA-Z0-9._-]+$ ]]; then
+            MSG="Ten nhanh PR '$HEAD_REF' khong dung quy uoc (feature/*, bugfix/*, hotfix/*, project/*)."
+            if [[ "$CI_MODE" == "warn" ]]; then
+              echo "::warning title=[ORG-BRANCH]::$MSG"
+            else
+              echo "::error title=[ORG-BRANCH]::$MSG"
+              exit 1
+            fi
+          fi
+
+      # A4: Kiểm tra cú pháp ngoại lệ security-reviewed & security-gap (Mục 2.4.3 & 2.5)
+      - name: "A4: Exception & Security-Gap Comment Syntax Check"
+        env:
+          CHANGED_FILES_B64: ${{ needs.detect-stack.outputs.changed_files_b64 }}
+        run: python .itc-ci-tools/scripts/check_exception_comments.py
+
+  # =========================================================================
+  # JOB 2A: LỚP B1 — ODOO / PYTHON (PEP 8 Flake8 + 53 Quy tắc An toàn Odoo)
+  # =========================================================================
+  layer-b-odoo:
+    name: "Layer B1: Odoo / Python Static & Security"
+    needs: [detect-stack]
+    if: needs.detect-stack.outputs.has_odoo == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout project repo
+        uses: actions/checkout@v4
+
+      - name: Checkout itc-ci-templates tools
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/itc-ci-templates
+          ref: v1
+          path: .itc-ci-tools
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Odoo static tools (Flake8, Semgrep, lxml)
+        run: pip install --quiet flake8 semgrep lxml
+
+      # B1.1: Flake8 — Chặn cứng Syntax/NameError, cảnh báo PEP 8 style
+      - name: "B1.1: Flake8 Syntax & PEP 8 Check"
+        env:
+          CHANGED_FILES_B64: ${{ needs.detect-stack.outputs.changed_files_b64 }}
+        run: |
+          PY_FILES=$(python -c "import base64,os; files=base64.b64decode(os.environ['CHANGED_FILES_B64']).decode().splitlines(); print(' '.join(f for f in files if f.endswith('.py') and os.path.exists(f)))")
+          if [[ -z "$PY_FILES" ]]; then exit 0; fi
+          # Chặn cứng lỗi cú pháp & biến chưa khai báo
+          flake8 --select=E9,F63,F7,F82 --format="::error file=%(path)s,line=%(row)d,title=[PY-%(code)s]::%(text)s" $PY_FILES
+          # Cảnh báo PEP 8 style (không khóa Merge)
+          flake8 --config=.itc-ci-tools/configs/.flake8 --format="::warning file=%(path)s,line=%(row)d,title=[PEP8-%(code)s]::%(text)s" $PY_FILES || true
+
+      # B1.2: Kiểm tra CSV ACL, XML/QWeb, requirements.txt (ACL-01, ACL-03, GRP-01, EXP-04, RULE-02, 3P-02)
+      - name: "B1.2: Odoo XML / CSV / Security Rules Check"
+        env:
+          CI_MODE: ${{ inputs.mode }}
+          CHANGED_FILES_B64: ${{ needs.detect-stack.outputs.changed_files_b64 }}
+        run: python .itc-ci-tools/scripts/check_odoo_security.py
+
+      # B1.3: Semgrep — Ánh xạ mã quy tắc an toàn Odoo (EVAL-01, SQL-02, API-07, OUT-02, EXP-01/03/04, IN-01, LOG-01...)
+      - name: "B1.3: Semgrep Odoo Security Rules"
+        env:
+          CI_MODE: ${{ inputs.mode }}
+          CHANGED_FILES_B64: ${{ needs.detect-stack.outputs.changed_files_b64 }}
+        run: |
+          TARGET_FILES=$(python -c "import base64,os; files=base64.b64decode(os.environ['CHANGED_FILES_B64']).decode().splitlines(); print(' '.join(f for f in files if f.endswith(('.py','.xml','.js')) and os.path.exists(f)))")
+          if [[ -z "$TARGET_FILES" ]]; then exit 0; fi
+          semgrep --config .itc-ci-tools/configs/semgrep-odoo-rules.yml --json --output semgrep_report.json $TARGET_FILES || true
+          python .itc-ci-tools/scripts/check_odoo_security.py --semgrep-json semgrep_report.json
+
+  # =========================================================================
+  # JOB 2B: LỚP B2 — NEXT.JS / FRONTEND (ESLint + Typecheck + Lockfile)
+  # =========================================================================
+  layer-b-nextjs:
+    name: "Layer B2: Next.js / JS-TS Static Check"
+    needs: [detect-stack]
+    if: needs.detect-stack.outputs.has_nextjs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout project repo
+        uses: actions/checkout@v4
+
+      - name: Checkout itc-ci-templates tools
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/itc-ci-templates
+          ref: v1
+          path: .itc-ci-tools
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Check lockfile existence
+        run: |
+          if [[ ! -f "package-lock.json" && ! -f "pnpm-lock.yaml" && ! -f "yarn.lock" ]]; then
+            echo "::error title=[WEB-LOCKFILE]::Thieu tep lockfile (package-lock.json / pnpm-lock.yaml / yarn.lock)."
+            exit 1
+          fi
+
+      - name: Install dependencies & Run ESLint + Typecheck
+        env:
+          CHANGED_FILES_B64: ${{ needs.detect-stack.outputs.changed_files_b64 }}
+        run: |
+          if [[ -f "package-lock.json" ]]; then npm ci --ignore-scripts;
+          elif [[ -f "pnpm-lock.yaml" ]]; then corepack enable && pnpm install --frozen-lockfile;
+          else yarn install --frozen-lockfile; fi
+
+          JS_FILES=$(python3 -c "import base64,os; files=base64.b64decode(os.environ['CHANGED_FILES_B64']).decode().splitlines(); print(' '.join(f for f in files if f.endswith(('.js','.jsx','.ts','.tsx')) and os.path.exists(f)))")
+          if [[ -n "$JS_FILES" ]]; then
+            npx eslint --no-error-on-unmatched-pattern $JS_FILES
+          fi
+          if [[ -f "tsconfig.json" ]]; then
+            npx tsc --noEmit
+          fi
+
+  # =========================================================================
+  # JOB 2C: LỚP B3 — CẤU HÌNH & HẠ TẦNG (Dockerfile, YAML, JSON, XML, CSV)
+  # =========================================================================
+  layer-b-config:
+    name: "Layer B3: Config & Dockerfile Syntax"
+    needs: [detect-stack]
+    if: needs.detect-stack.outputs.has_config == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout project repo
+        uses: actions/checkout@v4
+
+      - name: Checkout itc-ci-templates tools
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/itc-ci-templates
+          ref: v1
+          path: .itc-ci-tools
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PyYAML
+        run: pip install --quiet pyyaml
+
+      - name: Check Dockerfile / YAML / JSON / XML syntax
+        env:
+          CHANGED_FILES_B64: ${{ needs.detect-stack.outputs.changed_files_b64 }}
+        run: python .itc-ci-tools/scripts/check_config_syntax.py
+
+  # =========================================================================
+  # JOB TỔNG HỢP: REQUIRED CHECK DUY NHẤT CHO GITHUB RULESET
+  # =========================================================================
+  ci-static-gate:
+    name: ci-static-gate
+    needs: [layer-a-core, layer-b-odoo, layer-b-nextjs, layer-b-config]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Evaluate Final CI Gate
+        run: |
+          echo "layer-a-core:   ${{ needs.layer-a-core.result }}"
+          echo "layer-b-odoo:   ${{ needs.layer-b-odoo.result }}"
+          echo "layer-b-nextjs: ${{ needs.layer-b-nextjs.result }}"
+          echo "layer-b-config: ${{ needs.layer-b-config.result }}"
+
+          if [[ "${{ needs.layer-a-core.result }}" != "success" ]]; then
+            echo "::error title=[CI-GATE]::Lop A (Loi chung) KHONG DAT."
+            exit 1
+          fi
+
+          for res in "${{ needs.layer-b-odoo.result }}" "${{ needs.layer-b-nextjs.result }}" "${{ needs.layer-b-config.result }}"; do
+            if [[ "$res" != "success" && "$res" != "skipped" ]]; then
+              echo "::error title=[CI-GATE]::Mot hoac nhieu cong kiem tra Lop B KHONG DAT."
+              exit 1
+            fi
+          done
+
+          echo "CI STATIC GATE PASSED"

@@ -1,0 +1,13 @@
+title = "ITC Gitleaks Config (KEY-01)"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Bo qua tep mau va thu muc test gia lap"
+paths = [
+  '''\.env\.example$''',
+  '''\.env\.sample$''',
+  '''\.conf\.example$''',
+  '''\.itc-ci-tools/'''
+]

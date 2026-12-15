@@ -1,0 +1,10 @@
+# Tệp cấu hình ngoại lệ RIÊNG cho từng site (TÙY CHỌN — chỉ tạo khi thực sự cần)
+# Đổi tên thành: .itc-ci-allowlist.yml tại thư mục gốc của repo dự án.
+# Mọi thay đổi trên tệp này bắt buộc có Dev Lead / Org Owner duyệt qua PR.
+# LƯU Ý: KHÔNG áp dụng cho KEY-01 (bí mật/mật khẩu thật bị lộ luôn bị chặn cứng bởi Gitleaks).
+
+allowed_files:
+  # Ví dụ cho repo hạ tầng cần lưu tệp cấu hình nginx mẫu (không chứa mật khẩu):
+  - "nginx/default.conf"
+  # Ví dụ cho repo chứa file dữ liệu danh mục tĩnh hợp lệ:
+  - "data/static_catalog/*.json"

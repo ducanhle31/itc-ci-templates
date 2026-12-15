@@ -1,0 +1,19 @@
+{
+  "max_file_size_mb": 5,
+  "forbidden_patterns": [
+    "(^|/)\\.env($|\\.(?!example$|sample$|template$).+)",
+    "(^|/)odoo\\.conf$",
+    "(^|/)secrets/",
+    "\\.(pem|key|p12|pfx|jks)$",
+    "(^|/)id_(rsa|ed25519)$",
+    "(^|/)node_modules/",
+    "(^|/)__pycache__/",
+    "(^|/)filestore/",
+    "\\.sql(\\.gz)?$"
+  ],
+  "allowed_template_suffixes": [
+    ".example",
+    ".sample",
+    ".template"
+  ]
+}

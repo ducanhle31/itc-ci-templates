@@ -1,0 +1,146 @@
+rules:
+  # ==================== NHÓM 1: TỰ ĐỘNG HÓA ĐƯỢC (CHẶN CỨNG) ====================
+  - id: EVAL-01
+    languages: [python]
+    severity: ERROR
+    message: "[EVAL-01] Cam dung eval() hoac exec() trong ma nguon Python."
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+
+  - id: SQL-02
+    languages: [python]
+    severity: ERROR
+    message: "[SQL-02] Nghi ngo SQL Injection: khong ghep chuoi (f-string, %, .format, +) vao cr.execute(). Phai truyen qua tham so."
+    pattern-either:
+      - pattern: $CR.execute(f"...", ...)
+      - pattern: $CR.execute("..." % $X, ...)
+      - pattern: $CR.execute("...".format(...), ...)
+      - pattern: $CR.execute($A + $B, ...)
+
+  - id: API-07
+    languages: [python]
+    severity: ERROR
+    message: "[API-07] Route dung csrf=False chi duoc phep cho endpoint may goi may co xac thuc rieng (API-02) hoac co security-reviewed hop le."
+    pattern: |
+      @http.route(..., csrf=False, ...)
+      def $FUNC(...):
+        ...
+
+  - id: OUT-02
+    languages: [python]
+    severity: ERROR
+    message: "[OUT-02] Loi goi HTTP ra ngoai (requests) bat buoc co timeout va cam dung verify=False."
+    pattern-either:
+      - pattern: requests.$METHOD(..., verify=False, ...)
+      - patterns:
+          - pattern-either:
+              - pattern: requests.get(...)
+              - pattern: requests.post(...)
+              - pattern: requests.put(...)
+              - pattern: requests.delete(...)
+              - pattern: requests.patch(...)
+              - pattern: requests.request(...)
+          - pattern-not: requests.$METHOD(..., timeout=..., ...)
+
+  - id: EXP-01
+    languages: [python]
+    severity: ERROR
+    message: "[EXP-01] xlsxwriter.Workbook bat buoc tat strings_to_formulas: False va strings_to_urls: False."
+    patterns:
+      - pattern: xlsxwriter.Workbook(...)
+      - pattern-not: "xlsxwriter.Workbook(..., {'strings_to_formulas': False, 'strings_to_urls': False, ...})"
+
+  - id: EXP-03
+    languages: [python]
+    severity: ERROR
+    message: "[EXP-03] Cam dung fields.Html voi sanitize=False cho du lieu ben ngoai."
+    pattern: fields.Html(..., sanitize=False, ...)
+
+  - id: EXP-04-PY
+    languages: [python]
+    severity: ERROR
+    message: "[EXP-04] Cam dung Markup() cho du lieu nguoi dung nhap (nguy co XSS)."
+    pattern: Markup(...)
+
+  - id: IN-01
+    languages: [python]
+    severity: ERROR
+    message: "[IN-01] Cam dung pickle.load(s), yaml.load() khong an toan, hoac XMLParser thieu resolve_entities=False."
+    pattern-either:
+      - pattern: pickle.load(...)
+      - pattern: pickle.loads(...)
+      - patterns:
+          - pattern: yaml.load(...)
+          - pattern-not: yaml.load(..., Loader=yaml.SafeLoader)
+      - patterns:
+          - pattern: etree.XMLParser(...)
+          - pattern-not: etree.XMLParser(..., resolve_entities=False, ...)
+
+  - id: LOG-01
+    languages: [python]
+    severity: ERROR
+    message: "[LOG-01] Khong ghi log mat khau, token, secret, api_key hoac header Authorization."
+    pattern-regex: '_logger\.(debug|info|warning|error|critical)\([^)]*(password|passwd|secret|token|api_key|authorization)'
+
+  - id: ATT-01
+    languages: [python]
+    severity: WARNING
+    message: "[ATT-01] Phat hien tao/ghi ir.attachment voi public=True — kiem tra khong ap dung cho tai lieu nghiep vu/PII."
+    pattern-regex: "'public'\\s*:\\s*True"
+
+  # ==================== NHÓM 2: TỰ ĐỘNG MỘT PHẦN (CẢNH BÁO GỢI Ý) ====================
+  - id: API-01
+    languages: [python]
+    severity: WARNING
+    message: "[API-01] Route khai bao auth='public' hoac auth='none' — Dev Lead xac nhan noi dung that su cong khai."
+    pattern-either:
+      - pattern: |
+          @http.route(..., auth='public', ...)
+          def $FUNC(...):
+            ...
+      - pattern: |
+          @http.route(..., auth='none', ...)
+          def $FUNC(...):
+            ...
+
+  - id: METH-02
+    languages: [python]
+    severity: WARNING
+    message: "[METH-02] Ham public co dung sudo()/su=True — Dev Lead kiem tra da goi has_group/check_access_rights/check_access_rule truoc chua."
+    patterns:
+      - pattern: |
+          def $FUNC(self, ...):
+            ...
+            $X.sudo(...)
+            ...
+      - metavariable-regex:
+          metavariable: $FUNC
+          regex: "^[^_]"
+      - pattern-not-inside: |
+          def $FUNC(self, ...):
+            ...
+            $U.has_group(...)
+            ...
+      - pattern-not-inside: |
+          def $FUNC(self, ...):
+            ...
+            self.check_access_rule(...)
+            ...
+      - pattern-not-inside: |
+          def $FUNC(self, ...):
+            ...
+            self.check_access_rights(...)
+            ...
+
+  - id: SQL-01
+    languages: [python]
+    severity: WARNING
+    message: "[SQL-01] Dung SQL tho ghi du lieu (INSERT/UPDATE/DELETE) — bat buoc ghi ly do hieu nang trong comment."
+    pattern-regex: 'cr\.execute\([^)]*(INSERT|UPDATE|DELETE)'
+
+  - id: JOB-02
+    languages: [python]
+    severity: WARNING
+    message: "[JOB-02] Ghi de groups_id bang lenh (6, 0, ...) — kiem tra quyen manager va khong ghi de nhom ngoai pham vi."
+    pattern-regex: "'groups_id'\\s*:\\s*\\[\\(\\s*6\\s*,"

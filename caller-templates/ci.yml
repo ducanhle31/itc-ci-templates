@@ -1,0 +1,27 @@
+# Đặt tệp này tại: <repo-du-an>/.github/workflows/ci.yml
+# KHÔNG viết lại logic kiểm tra tại đây — chỉ gọi về kho dùng chung itc-ci-templates theo phiên bản cố định.
+
+name: ITC Static CI
+
+on:
+  push:
+    branches: ['feature/**', 'bugfix/**', 'hotfix/**']   # Mốc 1: Báo lỗi sớm trên nhánh cá nhân
+  pull_request:
+    branches: ['project/**', 'develop', 'main']          # Mốc 2 & 3: Cổng chặn dự án & main
+
+concurrency:
+  group: ci-static-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci-static-gate:
+    # Thay <org-itc> bằng tên GitHub Organization của ITC (có thể ghim commit SHA khi cần kiểm soát chặt)
+    uses: <org-itc>/itc-ci-templates/.github/workflows/ci-static-gate.yml@v1
+    with:
+      # Chuyển sang "warn" trong 1-2 ngày đầu chạy thử, sau đó đặt "enforce" (mặc định)
+      mode: "enforce"
+      # Tùy chỉnh ngưỡng dung lượng tệp riêng cho site nếu cần (mặc định 5 MB)
+      max_file_size_mb: 5
